@@ -6,7 +6,6 @@ import {
   Trash2, Settings, Wifi, WifiOff, CheckCircle2, Sparkles
 } from 'lucide-react';
 
-// Expanded fallback keywords kung sakaling offline
 const BIO_KEYWORDS = [
   'banana', 'apple', 'orange', 'lemon', 'pineapple', 'strawberry', 'mango',
   'vegetable', 'broccoli', 'carrot', 'cabbage', 'potato', 'tomato', 'onion',
@@ -41,7 +40,6 @@ export default function App() {
   const [facingMode, setFacingMode] = useState('environment');
   const [counts, setCounts] = useState({ nabubulok: 0, diNabubulok: 0 });
 
-  // Monitor Internet Status
   useEffect(() => {
     const handleOnline = () => setIsOnline(true);
     const handleOffline = () => setIsOnline(false);
@@ -53,7 +51,6 @@ export default function App() {
     };
   }, []);
 
-  // Load Offline Backup Model sa background
   useEffect(() => {
     async function loadBackupModel() {
       try {
@@ -67,7 +64,6 @@ export default function App() {
     loadBackupModel();
   }, []);
 
-  // Start Camera
   useEffect(() => {
     let stream = null;
     async function startCamera() {
@@ -99,7 +95,6 @@ export default function App() {
     window.speechSynthesis.speak(utterance);
   };
 
-  // Capture current video frame as Base64 JPEG
   const captureFrameBase64 = () => {
     const video = videoRef.current;
     const canvas = canvasRef.current;
@@ -113,8 +108,8 @@ export default function App() {
     return dataUrl.split(',')[1];
   };
 
-  // Online Gemini Vision Scan (Super Accurate)
   const scanWithGemini = async (base64Image) => {
+    const cleanKey = apiKey.trim();
     const prompt = `Suriin ang bagay o basura na nasa gitna ng image na ito.
 Tukuyin kung ito ay NABUBULOK (Biodegradable: pagkain, gulay, prutas, luya, balat, dahon, papel, karton, tirang ulam, kahoy) o DI-NABUBULOK (Non-Biodegradable: plastic, bote, lata, styrofoam, wrapper, salamin, metal, tela, diaper, electronics).
 Sumagot GAMIT LAMANG ang valid JSON format na ito (walang markdown):
@@ -124,33 +119,53 @@ Sumagot GAMIT LAMANG ang valid JSON format na ito (walang markdown):
   "reason": "Maikling paliwanag sa Tagalog kung bakit (1 sentence)"
 }`;
 
-    const response = await fetch(
-      `https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key=${apiKey.trim()}`,
+    const payload = {
+      contents: [
+        {
+          parts: [
+            { text: prompt },
+            { inline_data: { mime_type: 'image/jpeg', data: base64Image } }
+          ]
+        }
+      ],
+      generationConfig: {
+        temperature: 0.1,
+        responseMimeType: 'application/json'
+      }
+    };
+
+    // Subukan muna gamit ang x-goog-api-key header (compatible sa bagong AI Studio keys)
+    let response = await fetch(
+      'https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent',
       {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          contents: [
-            {
-              parts: [
-                { text: prompt },
-                { inline_data: { mime_type: 'image/jpeg', data: base64Image } }
-              ]
-            }
-          ],
-          generationConfig: {
-            temperature: 0.1,
-            responseMimeType: 'application/json'
-          }
-        })
+        headers: {
+          'Content-Type': 'application/json',
+          'x-goog-api-key': cleanKey
+        },
+        body: JSON.stringify(payload)
       }
     );
 
+    // Fallback sa query param kung kailangan
     if (!response.ok) {
-      throw new Error('API Error: ' + response.status);
+      response = await fetch(
+        `https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key=${encodeURIComponent(cleanKey)}`,
+        {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(payload)
+        }
+      );
     }
 
     const data = await response.json();
+
+    if (!response.ok) {
+      const apiMsg = data?.error?.message || `HTTP ${response.status}`;
+      throw new Error(apiMsg);
+    }
+
     const rawText = data.candidates?.[0]?.content?.parts?.[0]?.text || '{}';
     const parsed = JSON.parse(rawText);
 
@@ -165,7 +180,6 @@ Sumagot GAMIT LAMANG ang valid JSON format na ito (walang markdown):
     };
   };
 
-  // Offline Backup Scan
   const scanOfflineBackup = async () => {
     if (!offlineModel || !videoRef.current) {
       throw new Error('Walang internet at hindi pa ready ang offline backup.');
@@ -179,7 +193,7 @@ Sumagot GAMIT LAMANG ang valid JSON format na ito (walang markdown):
     const finalBio = isBio && !isNonBio;
     return {
       type: finalBio ? 'NABUBULOK' : 'DI-NABUBULOK',
-      title: finalBio ? '🟢 NABUBULOK (Offline Guess)' : '🔵 DI-NABUBULOK (Offline Guess)',
+      title: finalBio ? '🟢 NABUBULOK (Offline Backup)' : '🔵 DI-NABUBULOK (Offline Backup)',
       sack: finalBio ? 'Ilagay sa SAKO NG NABUBULOK (Berde)' : 'Ilagay sa SAKO NG DI-NABUBULOK (Asul)',
       detected: top?.className?.split(',')[0] || 'Hindi sigurado',
       reason: 'Naka-offline mode ka ngayon (mas accurate kapag online).',
@@ -211,7 +225,7 @@ Sumagot GAMIT LAMANG ang valid JSON format na ito (walang markdown):
       }
     } catch (err) {
       console.error(err);
-      alert('Nagka-error sa pag-scan. I-check kung tama ang API key sa Settings (⚙️) o ang internet connection.');
+      alert(`API Error: ${err.message}`);
     } finally {
       setScanning(false);
     }
@@ -227,7 +241,6 @@ Sumagot GAMIT LAMANG ang valid JSON format na ito (walang markdown):
     <div className="min-h-screen bg-slate-950 text-white flex flex-col items-center p-4">
       <canvas ref={canvasRef} className="hidden" />
 
-      {/* Header */}
       <header className="w-full max-w-md flex items-center justify-between py-2 mb-3">
         <div className="flex items-center gap-2">
           <Trash2 className="w-6 h-6 text-emerald-400" />
@@ -271,7 +284,6 @@ Sumagot GAMIT LAMANG ang valid JSON format na ito (walang markdown):
         </div>
       </header>
 
-      {/* Warning Banner kung wala pang API Key */}
       {!apiKey && (
         <button
           onClick={() => {
@@ -285,7 +297,6 @@ Sumagot GAMIT LAMANG ang valid JSON format na ito (walang markdown):
         </button>
       )}
 
-      {/* Counters */}
       <div className="w-full max-w-md grid grid-cols-2 gap-3 mb-4">
         <div className="bg-emerald-950/60 border border-emerald-700/50 rounded-xl p-3 flex items-center justify-between">
           <div>
@@ -303,7 +314,6 @@ Sumagot GAMIT LAMANG ang valid JSON format na ito (walang markdown):
         </div>
       </div>
 
-      {/* Camera Viewport */}
       <div className="relative w-full max-w-md aspect-[3/4] bg-slate-900 rounded-2xl overflow-hidden border-2 border-slate-800 shadow-xl">
         <video ref={videoRef} autoPlay playsInline muted className="w-full h-full object-cover" />
 
@@ -317,7 +327,6 @@ Sumagot GAMIT LAMANG ang valid JSON format na ito (walang markdown):
           </div>
         )}
 
-        {/* Result Caption */}
         {result && (
           <div
             className={`absolute bottom-3 left-3 right-3 p-4 rounded-xl shadow-lg border backdrop-blur-md transition-all ${
@@ -343,7 +352,6 @@ Sumagot GAMIT LAMANG ang valid JSON format na ito (walang markdown):
         )}
       </div>
 
-      {/* Scan Button */}
       <button
         onClick={handleScan}
         disabled={scanning || !!cameraError}
@@ -353,7 +361,6 @@ Sumagot GAMIT LAMANG ang valid JSON format na ito (walang markdown):
         {scanning ? 'Sinusuri ng AI...' : 'I-SCAN ANG BASURA'}
       </button>
 
-      {/* Settings Modal para sa API Key */}
       {showSettings && (
         <div className="fixed inset-0 bg-black/80 backdrop-blur-sm flex items-center justify-center p-4 z-50">
           <div className="bg-slate-900 border border-slate-700 rounded-2xl p-5 w-full max-w-sm">
@@ -362,10 +369,10 @@ Sumagot GAMIT LAMANG ang valid JSON format na ito (walang markdown):
               I-paste ang free API key mula sa <b>aistudio.google.com</b>. Naka-save lang ito sa phone mo.
             </p>
             <input
-              type="password"
+              type="text"
               value={tempKey}
               onChange={(e) => setTempKey(e.target.value)}
-              placeholder="AIzaSy..."
+              placeholder="I-paste ang API Key dito..."
               className="w-full p-3 rounded-xl bg-slate-950 border border-slate-700 text-sm text-white mb-4 focus:outline-none focus:border-emerald-400"
             />
             <div className="flex gap-2">
